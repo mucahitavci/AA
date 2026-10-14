@@ -131,3 +131,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    send_telegram("✅ AA İnfografik Takibi: Telegram test mesajı başarılı!")
