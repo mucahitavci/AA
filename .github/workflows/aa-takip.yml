@@ -1,0 +1,42 @@
+
+name: AA Infografik Takibi
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aa-infografik-takip
+  cancel-in-progress: false
+
+jobs:
+  takip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Paketleri kur
+        run: pip install -r requirements.txt
+
+      - name: AA sayfasını kontrol et
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python aa_infografik.py
+
+      - name: Takip kaydını sakla
+        run: |
+          git config user.name "AA Infografik Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add aa_state.json
+          git diff --cached --quiet || (git commit -m "Update AA infographic state" && git push)
