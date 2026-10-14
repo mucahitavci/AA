@@ -214,10 +214,4 @@ def main():
 
 
 if __name__ == "__main__":
-    articles = get_articles()
-
-    test_article = next(iter(articles.values()))
-
-    print("Test edilecek infografik:", test_article["title"])
-
-    send_photo(test_article)
+    main()
