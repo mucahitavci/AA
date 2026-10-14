@@ -18,7 +18,7 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 def get_articles():
     response = requests.get(
         PAGE_URL,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; AANewInfographicMonitor/1.0)"},
+        headers={"User-Agent": "Mozilla/5.0"},
         timeout=30,
     )
     response.raise_for_status()
@@ -29,8 +29,12 @@ def get_articles():
     for link in soup.find_all("a", href=True):
         href = link["href"].split("?")[0].split("#")[0]
 
-        # Yalnızca infografik detay bağlantılarını al.
-        if not re.search(r"/tr/info/infographic/\d+/?$", href):
+        # Türkçe ve İngilizce detay URL'lerini kabul et.
+        if not re.search(
+            r"/tr/info/(?:infografik|infographic)/\d+/?$",
+            href,
+            re.IGNORECASE,
+        ):
             continue
 
         title = " ".join(link.get_text(" ", strip=True).split())
@@ -41,9 +45,11 @@ def get_articles():
         articles[url] = {"title": title, "url": url}
 
     if not articles:
+        print("Sayfa başlığı:", soup.title.get_text(strip=True) if soup.title else "Yok")
+        print("Sayfada bulunan bağlantı sayısı:", len(soup.find_all("a", href=True)))
         raise RuntimeError(
-            "İnfografik bağlantıları bulunamadı. "
-            "AA sayfasının HTML yapısı değişmiş olabilir."
+            "Detay bağlantıları bulunamadı. "
+            "GitHub Actions günlüklerinden bağlantı yapısını incelemek gerekiyor."
         )
 
     return articles
@@ -72,24 +78,20 @@ def main():
     if STATE_FILE.exists():
         old_urls = set(json.loads(STATE_FILE.read_text("utf-8")))
         new_urls = set(articles) - old_urls
-        first_run = False
     else:
-        # İlk çalıştırmada eski içerikler için bildirim gönderme.
         old_urls = set()
         new_urls = set()
-        first_run = True
 
-    if first_run:
+    if not STATE_FILE.exists():
         print(f"Başlangıç kaydı: {len(articles)} infografik.")
     else:
-        # Sayfadaki sıralamayı koru.
         for url, article in articles.items():
             if url in new_urls:
                 send_telegram(
                     "🆕 Anadolu Ajansı – Yeni İnfografik\n\n"
                     f"{article['title']}\n\n{url}"
                 )
-                print(f"Bildirim gönderildi: {article['title']}")
+                print("Bildirim gönderildi:", article["title"])
 
         if not new_urls:
             print("Yeni infografik bulunmadı.")
