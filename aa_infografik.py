@@ -16,11 +16,31 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 
 def get_articles():
-    response = requests.get(
-        PAGE_URL,
-        headers={"User-Agent": "Mozilla/5.0"},
-        timeout=30,
-    )
+    headers = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Connection": "close",
+}
+
+session = requests.Session()
+
+for attempt in range(3):
+    try:
+        response = session.get(
+            PAGE_URL,
+            headers=headers,
+            timeout=30,
+        )
+        response.raise_for_status()
+        break
+    except requests.RequestException:
+        if attempt == 2:
+            raise
     response.raise_for_status()
 
     soup = BeautifulSoup(response.text, "html.parser")
