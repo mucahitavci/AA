@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -14,9 +15,7 @@ STATE_FILE = Path("aa_state.json")
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-
-def get_articles():
-    headers = {
+HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -24,37 +23,40 @@ def get_articles():
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Connection": "close",
 }
 
-session = requests.Session()
 
-for attempt in range(3):
-    try:
-        response = session.get(
-            PAGE_URL,
-            headers=headers,
-            timeout=30,
-        )
-        response.raise_for_status()
-        break
-    except requests.RequestException:
-        if attempt == 2:
-            raise
-    response.raise_for_status()
+def get_articles():
+    session = requests.Session()
+    response = None
+
+    for attempt in range(3):
+        try:
+            response = session.get(
+                PAGE_URL,
+                headers=HEADERS,
+                timeout=30,
+            )
+            response.raise_for_status()
+            break
+        except requests.RequestException as error:
+            print(f"Sayfa erişim denemesi {attempt + 1}/3 başarısız: {error}")
+            if attempt == 2:
+                raise
+            time.sleep(3 * (attempt + 1))
 
     soup = BeautifulSoup(response.text, "html.parser")
     articles = {}
 
+    pattern = re.compile(
+        r"/tr/info/(?:infografik|infographic)/\d+/?$",
+        re.IGNORECASE,
+    )
+
     for link in soup.find_all("a", href=True):
         href = link["href"].split("?")[0].split("#")[0]
 
-        # Türkçe ve İngilizce detay URL'lerini kabul et.
-        if not re.search(
-            r"/tr/info/(?:infografik|infographic)/\d+/?$",
-            href,
-            re.IGNORECASE,
-        ):
+        if not pattern.search(href):
             continue
 
         title = " ".join(link.get_text(" ", strip=True).split())
@@ -64,21 +66,24 @@ for attempt in range(3):
         url = urljoin(PAGE_URL, href)
         articles[url] = {"title": title, "url": url}
 
+    print("HTTP durumu:", response.status_code)
+    print("Bulunan infografik sayısı:", len(articles))
+
     if not articles:
         print("Sayfa başlığı:", soup.title.get_text(strip=True) if soup.title else "Yok")
-        print("Sayfada bulunan bağlantı sayısı:", len(soup.find_all("a", href=True)))
         raise RuntimeError(
-            "Detay bağlantıları bulunamadı. "
-            "GitHub Actions günlüklerinden bağlantı yapısını incelemek gerekiyor."
+            "İnfografik bağlantıları bulunamadı. "
+            "AA sayfasının bağlantı yapısı veya erişimi incelenmeli."
         )
 
     return articles
 
 
 def send_telegram(message):
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
     response = requests.post(
-        url,
+        api_url,
         json={
             "chat_id": CHAT_ID,
             "text": message,
@@ -88,36 +93,38 @@ def send_telegram(message):
     )
     response.raise_for_status()
 
-    if not response.json().get("ok"):
+    result = response.json()
+    if not result.get("ok"):
         raise RuntimeError("Telegram mesajı gönderilemedi.")
+
+    print("Telegram bildirimi gönderildi.")
 
 
 def main():
     articles = get_articles()
 
     if STATE_FILE.exists():
-        old_urls = set(json.loads(STATE_FILE.read_text("utf-8")))
+        old_urls = set(json.loads(STATE_FILE.read_text(encoding="utf-8")))
         new_urls = set(articles) - old_urls
-    else:
-        old_urls = set()
-        new_urls = set()
 
-    if not STATE_FILE.exists():
-        print(f"Başlangıç kaydı: {len(articles)} infografik.")
-    else:
         for url, article in articles.items():
             if url in new_urls:
                 send_telegram(
                     "🆕 Anadolu Ajansı – Yeni İnfografik\n\n"
                     f"{article['title']}\n\n{url}"
                 )
-                print("Bildirim gönderildi:", article["title"])
 
         if not new_urls:
             print("Yeni infografik bulunmadı.")
 
+        saved_urls = old_urls | set(articles)
+    else:
+        print("İlk başarılı tarama: mevcut infografikler kaydediliyor.")
+        print("Bu ilk çalıştırmada bildirim gönderilmeyecek.")
+        saved_urls = set(articles)
+
     STATE_FILE.write_text(
-        json.dumps(sorted(set(articles) | old_urls), ensure_ascii=False, indent=2),
+        json.dumps(sorted(saved_urls), ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
