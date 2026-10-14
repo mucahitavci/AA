@@ -4,7 +4,7 @@ import os
 import re
 import time
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -21,30 +21,33 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 
-def get_articles():
-    session = requests.Session()
-    response = None
+def get_page(url):
+    last_error = None
 
     for attempt in range(3):
         try:
-            response = session.get(
-                PAGE_URL,
+            response = requests.get(
+                url,
                 headers=HEADERS,
                 timeout=30,
             )
             response.raise_for_status()
-            break
+            return response
         except requests.RequestException as error:
-            print(f"Sayfa erişim denemesi {attempt + 1}/3 başarısız: {error}")
-            if attempt == 2:
-                raise
-            time.sleep(3 * (attempt + 1))
+            last_error = error
+            print(f"Erişim denemesi {attempt + 1}/3 başarısız: {error}")
+            if attempt < 2:
+                time.sleep(3 * (attempt + 1))
 
+    raise last_error
+
+
+def get_articles():
+    response = get_page(PAGE_URL)
     soup = BeautifulSoup(response.text, "html.parser")
     articles = {}
 
@@ -66,62 +69,143 @@ def get_articles():
         url = urljoin(PAGE_URL, href)
         articles[url] = {"title": title, "url": url}
 
-    print("HTTP durumu:", response.status_code)
+    print("AA HTTP durumu:", response.status_code)
     print("Bulunan infografik sayısı:", len(articles))
 
     if not articles:
-        print("Sayfa başlığı:", soup.title.get_text(strip=True) if soup.title else "Yok")
-        raise RuntimeError(
-            "İnfografik bağlantıları bulunamadı. "
-            "AA sayfasının bağlantı yapısı veya erişimi incelenmeli."
-        )
+        raise RuntimeError("İnfografik bağlantıları bulunamadı.")
 
     return articles
 
 
-def send_telegram(message):
-    api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+def get_image_url(article_url):
+    response = get_page(article_url)
+    soup = BeautifulSoup(response.text, "html.parser")
 
-    response = requests.post(
+    # Önce sayfanın paylaşıma açık ana görselini ara.
+    for selector in [
+        ("meta", {"property": "og:image"}),
+        ("meta", {"name": "twitter:image"}),
+        ("meta", {"property": "twitter:image"}),
+    ]:
+        tag = soup.find(*selector)
+        if tag and tag.get("content"):
+            image_url = urljoin(article_url, tag["content"].strip())
+            if urlparse(image_url).scheme in ("http", "https"):
+                return image_url
+
+    # Meta etiketi yoksa sayfadaki uygun görselleri kontrol et.
+    candidates = []
+
+    for img in soup.find_all("img"):
+        src = img.get("src") or img.get("data-src")
+        if not src:
+            continue
+
+        image_url = urljoin(article_url, src.strip())
+        text = (
+            (img.get("alt") or "")
+            + " "
+            + (img.get("class") or [""]).__str__()
+            + " "
+            + image_url
+        ).lower()
+
+        if urlparse(image_url).scheme not in ("http", "https"):
+            continue
+
+        if any(word in text for word in [
+            "logo", "icon", "avatar", "banner", "advert"
+        ]):
+            continue
+
+        candidates.append(image_url)
+
+    if candidates:
+        return candidates[0]
+
+    raise RuntimeError("Detay sayfasında kullanılabilir görsel bulunamadı.")
+
+
+def send_photo(article):
+    image_url = get_image_url(article["url"])
+
+    response = get_page(image_url)
+    content_type = response.headers.get("Content-Type", "").lower()
+
+    if not content_type.startswith("image/"):
+        raise RuntimeError(
+            f"İndirilen içerik görsel değil: {content_type}"
+        )
+
+    if len(response.content) > 10 * 1024 * 1024:
+        raise RuntimeError("Görsel Telegram için 10 MB sınırını aşıyor.")
+
+    extension = {
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }.get(content_type.split(";")[0], ".jpg")
+
+    api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+
+    caption = article["title"]
+    if len(caption) > 900:
+        caption = caption[:897] + "..."
+
+    telegram_response = requests.post(
         api_url,
-        json={
+        data={
             "chat_id": CHAT_ID,
-            "text": message,
-            "disable_web_page_preview": False,
+            "caption": caption,
         },
-        timeout=20,
+        files={
+            "photo": (
+                "aa_infografik" + extension,
+                response.content,
+                content_type,
+            )
+        },
+        timeout=60,
     )
-    response.raise_for_status()
+    telegram_response.raise_for_status()
 
-    result = response.json()
+    result = telegram_response.json()
     if not result.get("ok"):
-        raise RuntimeError("Telegram mesajı gönderilemedi.")
+        raise RuntimeError(f"Telegram fotoğraf hatası: {result}")
 
-    print("Telegram bildirimi gönderildi.")
+    print("Fotoğraf gönderildi:", article["title"])
 
 
 def main():
     articles = get_articles()
 
-    if STATE_FILE.exists():
-        old_urls = set(json.loads(STATE_FILE.read_text(encoding="utf-8")))
-        new_urls = set(articles) - old_urls
+    if not STATE_FILE.exists():
+        STATE_FILE.write_text(
+            json.dumps(sorted(articles.keys()), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print("Başlangıç kaydı oluşturuldu; mevcut içerikler gönderilmedi.")
+        return
 
-        for url, article in articles.items():
-            if url in new_urls:
-                send_telegram(
-                    "🆕 Anadolu Ajansı – Yeni İnfografik\n\n"
-                    f"{article['title']}\n\n{url}"
-                )
+    old_urls = set(
+        json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    )
+    saved_urls = set(old_urls)
 
-        if not new_urls:
-            print("Yeni infografik bulunmadı.")
+    for url, article in articles.items():
+        if url in old_urls:
+            continue
 
-        saved_urls = old_urls | set(articles)
-    else:
-        print("İlk başarılı tarama: mevcut infografikler kaydediliyor.")
-        print("Bu ilk çalıştırmada bildirim gönderilmeyecek.")
-        saved_urls = set(articles)
+        try:
+            send_photo(article)
+            # Yalnızca gönderim başarılıysa kaydet.
+            saved_urls.add(url)
+        except Exception as error:
+            print(f"İnfografik gönderilemedi: {article['title']}")
+            print(f"Hata: {error}")
+            # Kaydetme; sonraki taramada yeniden denensin.
 
     STATE_FILE.write_text(
         json.dumps(sorted(saved_urls), ensure_ascii=False, indent=2),
