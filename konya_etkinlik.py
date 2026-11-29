@@ -8,7 +8,7 @@ import requests
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urlparse, parse_qs, unquote
 
 TZ = ZoneInfo("Europe/Istanbul")
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -35,8 +35,9 @@ session = requests.Session()
 session.headers.update(HEADERS)
 
 
+
 def search_web(query):
-    """DuckDuckGo arama sonuçlarından sayfa bağlantılarını toplar."""
+    """DuckDuckGo arama sonuçlarındaki gerçek site bağlantılarını çıkarır."""
     urls = []
     try:
         address = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
@@ -45,14 +46,31 @@ def search_web(query):
         soup = BeautifulSoup(response.text, "html.parser")
 
         for link in soup.select("a.result__a"):
-            url = link.get("href", "")
-            if url.startswith("http") and "duckduckgo.com" not in url:
-                urls.append(url)
+            raw_url = link.get("href", "")
+            if not raw_url:
+                continue
+
+            parsed = urlparse(raw_url)
+
+            # DuckDuckGo yönlendirme bağlantısından gerçek adresi çıkar.
+            if "duckduckgo.com" in parsed.netloc:
+                real_url = parse_qs(parsed.query).get("uddg", [""])[0]
+                real_url = unquote(real_url)
+            else:
+                real_url = raw_url
+
+            if real_url.startswith("https://") or real_url.startswith("http://"):
+                if "duckduckgo.com" not in urlparse(real_url).netloc:
+                    urls.append(real_url)
+
+        urls = list(dict.fromkeys(urls))
+        print(f"Arama sonucu bağlantı sayısı: {len(urls)}")
 
     except Exception as error:
         print("Arama hatası:", error)
 
     return urls[:8]
+
 
 
 def flatten_jsonld(data):
