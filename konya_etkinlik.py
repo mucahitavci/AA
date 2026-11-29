@@ -36,40 +36,40 @@ session.headers.update(HEADERS)
 
 
 
+
 def search_web(query):
-    """DuckDuckGo arama sonuçlarındaki gerçek site bağlantılarını çıkarır."""
+    """Bing RSS üzerinden arama sonuçlarını alır."""
     urls = []
+
     try:
-        address = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
-        response = session.get(address, timeout=25)
+        address = (
+            "https://www.bing.com/search?format=rss&q="
+            + quote_plus(query)
+        )
+
+        response = session.get(address, timeout=30)
+        print("Bing HTTP durumu:", response.status_code)
         response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
 
-        for link in soup.select("a.result__a"):
-            raw_url = link.get("href", "")
-            if not raw_url:
-                continue
+        soup = BeautifulSoup(response.content, "xml")
 
-            parsed = urlparse(raw_url)
+        for item in soup.find_all("item"):
+            link = item.find("link")
 
-            # DuckDuckGo yönlendirme bağlantısından gerçek adresi çıkar.
-            if "duckduckgo.com" in parsed.netloc:
-                real_url = parse_qs(parsed.query).get("uddg", [""])[0]
-                real_url = unquote(real_url)
-            else:
-                real_url = raw_url
+            if link and link.text:
+                real_url = link.text.strip()
 
-            if real_url.startswith("https://") or real_url.startswith("http://"):
-                if "duckduckgo.com" not in urlparse(real_url).netloc:
+                if real_url.startswith("http"):
                     urls.append(real_url)
 
         urls = list(dict.fromkeys(urls))
-        print(f"Arama sonucu bağlantı sayısı: {len(urls)}")
+        print("Bing sonuç bağlantısı:", len(urls))
 
     except Exception as error:
-        print("Arama hatası:", error)
+        print("Bing arama hatası:", repr(error))
 
     return urls[:8]
+
 
 
 
