@@ -74,9 +74,6 @@ MONTH_NAMES = [
 # 3. İLÇE VE MEKÂN EŞLEŞTİRMELERİ
 # ==========================================================
 
-# Yalnızca etkinlik mekânı olarak kullanıldığında ilçe belirler.
-# Kaynak kurumun adı tek başına ilçe belirlemek için kullanılmaz.
-
 VENUES = {
     "Selçuklu": [
         "selçuklu kongre merkezi",
@@ -148,9 +145,6 @@ OUTSIDE_DISTRICTS = [
 # 4. KAYNAKLAR
 # ==========================================================
 
-# Belediye ana sayfaları özellikle çıkarıldı.
-# Hizmet bağlantılarının etkinlik olarak algılanmasını önler.
-
 SOURCES = [
     (
         "Konya'yı Keşfet",
@@ -182,13 +176,12 @@ SOURCES = [
     ),
 ]
 
-
 VENUE_SEARCHES = [
     "Enntepe Konya etkinlik programı",
     "Novada Konya etkinlik programı",
     "Novaland Konya etkinlik programı",
     "Kent Plaza Konya etkinlik programı",
-    "KuleSite Konya etkinlik programı",
+    "KuleSite Konya AVM etkinlik programı",
     "M1 Konya AVM etkinlik programı",
     "Konya Bilim Merkezi etkinlik atölye",
     "Konya Devlet Tiyatrosu program",
@@ -200,7 +193,6 @@ VENUE_SEARCHES = [
     "Pentagon PSM Konya etkinlik",
     "Konya fuar merkezi etkinlik",
 ]
-
 
 SPECIAL_SEARCHES = [
     "Konya drag yarışı",
@@ -221,7 +213,6 @@ SPECIAL_SEARCHES = [
     "Konya üniversite etkinlikleri",
 ]
 
-
 DOMAINS = [
     "konyayikesfet.com",
     "konyacebinde.com",
@@ -238,7 +229,7 @@ DOMAINS = [
 
 
 # ==========================================================
-# 5. ETKİNLİK OLMAYAN SAYFALAR
+# 5. ETKİNLİK OLMAYAN SAYFALAR VE BAŞLIKLAR
 # ==========================================================
 
 EXCLUDED_TERMS = [
@@ -311,13 +302,55 @@ EVENT_WORDS = [
     "dinleti",
     "opera",
     "bale",
-    "film gösterimi",
-    "film gosterimi",
     "bilim şenliği",
     "bilim senligi",
     "workshop",
     "açılış",
     "acilis",
+    "müsabaka",
+    "musabaka",
+]
+
+# Sinema/film tespitinde kullanılacak ifadeler.
+# Yalnızca etkinliğin kendi içeriğinde aranır.
+CINEMA_TERMS = [
+    "sinema",
+    "sineması",
+    "sinemasi",
+    "vizyonda",
+    "vizyon tarihi",
+    "film seansı",
+    "film seansi",
+    "seans bilgileri",
+    "seans saatleri",
+    "seans seç",
+    "seans sec",
+    "fragman",
+    "orijinal fragman",
+    "imdb",
+    "film süresi",
+    "film suresi",
+    "altyazılı",
+    "altyazili",
+    "dublajlı",
+    "dublajli",
+    "yönetmen",
+    "yonetmen",
+    "oyuncular",
+    "başrol",
+    "basrol",
+]
+
+BAD_EVENT_TITLES = [
+    "bu hafta konya'da ne yapılır",
+    "bu hafta konya da ne yapilir",
+    "konya etkinlikleri",
+    "etkinlik takvimi",
+    "etkinlikler",
+    "bilet al",
+    "ana sayfa",
+    "duyurular",
+    "haberler",
 ]
 
 
@@ -398,6 +431,44 @@ def has_event_word(text):
     return contains_term(text, EVENT_WORDS)
 
 
+def is_cinema_event(title, context="", schema_type=""):
+    """
+    Sinema filtresi:
+    - Movie türündeki yapılandırılmış kayıtları eler.
+    - Etkinlik başlığı ve etkinliğin kendi açıklamasını kontrol eder.
+    - Sayfanın genel menü/footer metnini tek başına kullanmaz.
+    """
+
+    if "movie" in str(schema_type).lower():
+        return True
+
+    title_text = norm(title)
+    context_text = norm(context)
+
+    if contains_term(title_text, CINEMA_TERMS):
+        return True
+
+    if contains_term(context_text, CINEMA_TERMS):
+        return True
+
+    # "Film" kelimesi tek başına yeterli değildir.
+    # Film gösterimi veya film seansı gibi bir ifade aranır.
+    film_phrases = [
+        "film gosterimi",
+        "film gosterim",
+        "film seansi",
+        "film seans",
+        "film vizyon",
+        "vizyona gir",
+        "vizyona girdi",
+    ]
+
+    if contains_term(context_text, film_phrases):
+        return True
+
+    return False
+
+
 # ==========================================================
 # 7. TARİH VE SAAT OKUMA
 # ==========================================================
@@ -405,7 +476,7 @@ def has_event_word(text):
 def parse_date(text):
     text = clean(text)
 
-    # ISO tarih: 2026-11-30 veya 2026-11-30T19:00
+    # ISO: 2026-11-30 veya 2026-11-30T19:00
     m = re.search(
         r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b",
         text
@@ -514,7 +585,8 @@ def in_date_range(date):
 # ==========================================================
 
 def parse_price(text):
-    t = norm(text)
+    original = clean(text)
+    t = norm(original)
 
     if not t:
         return None
@@ -527,7 +599,7 @@ def parse_price(text):
 
     matches = re.findall(
         r"(?<!\d)(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:tl|₺)",
-        clean(text),
+        original,
         re.I
     )
 
@@ -551,18 +623,16 @@ def parse_price(text):
 
 
 # ==========================================================
-# 9. İLÇE TESPİTİ
+# 9. İLÇE VE MEKÂN TESPİTİ
 # ==========================================================
 
 def find_district(text):
     t = norm(text)
 
-    # Önce açık adres/ilçe bilgisi
     for district in ["Selçuklu", "Karatay", "Meram"]:
         if norm(district) in t:
             return district
 
-    # Ardından bilinen etkinlik mekânı
     for district, venues in VENUES.items():
         for venue in venues:
             if norm(venue) in t:
@@ -607,36 +677,45 @@ def find_venue(text):
 
 def valid_event_title(title, url=""):
     title = clean(title)
+    normalized = norm(title)
 
-    if len(title) < 5 or len(title) > 180:
+    if len(title) < 4 or len(title) > 180:
         return False
 
     if is_excluded(title, url):
         return False
 
-    forbidden_titles = [
+    if normalized.startswith("bilet al"):
+        return False
+
+    if any(
+        norm(bad) == normalized
+        for bad in BAD_EVENT_TITLES
+    ):
+        return False
+
+    forbidden = [
+        "etkinlik",
         "etkinlikler",
+        "konya",
         "konya etkinlikleri",
         "etkinlik takvimi",
-        "etkinlik",
-        "konya",
         "ana sayfa",
         "duyurular",
         "haberler",
         "hizmetler",
-        "iletişim",
+        "iletisim",
     ]
 
-    if norm(title) in [norm(x) for x in forbidden_titles]:
+    if normalized in forbidden:
         return False
 
-    if not has_event_word(title):
-        # Etkinlik başlığı bazen konser/tiyatro kelimesi içermez.
-        # Bu durumda başlıkta en az iki anlamlı kelime aranır.
-        words = norm(title).split()
-
-        if len(words) < 2:
-            return False
+    # Sadece fiyat veya bilet çağrısı olan başlıkları ele.
+    if re.match(
+        r"^(bilet al|hemen bilet al|bilet satın al)",
+        normalized
+    ):
+        return False
 
     return True
 
@@ -664,8 +743,6 @@ def create_event(
     if not in_date_range(date):
         return None
 
-    # İlçe tespiti yalnızca etkinlik mekânı/adresinden yapılır.
-    # Kaynak adı veya sayfanın tamamı kullanılmaz.
     location_info = " ".join([
         venue or "",
         location_text or ""
@@ -710,7 +787,6 @@ def parse_jsonld(soup, source, page_url):
             continue
 
         objects = data if isinstance(data, list) else [data]
-
         expanded = []
 
         for obj in objects:
@@ -729,13 +805,27 @@ def parse_jsonld(soup, source, page_url):
             typ = obj.get("@type", "")
 
             if isinstance(typ, list):
-                typ = " ".join(typ)
+                type_text = " ".join(str(x) for x in typ)
+            else:
+                type_text = str(typ)
 
-            if "event" not in str(typ).lower():
+            # Movie kayıtlarını doğrudan atla.
+            if "movie" in type_text.lower():
+                continue
+
+            if "event" not in type_text.lower():
                 continue
 
             title = obj.get("name", "")
+            description = obj.get("description", "")
             start = str(obj.get("startDate", ""))
+
+            if is_cinema_event(
+                title,
+                description,
+                type_text
+            ):
+                continue
 
             date = parse_date(start)
             time_ = parse_time(start)
@@ -813,6 +903,9 @@ def parse_page(url, source):
     if not response:
         return []
 
+    # Yönlendirme sonrası gerçek URL'yi kullan.
+    final_url = response.url
+
     soup = BeautifulSoup(
         response.text,
         "lxml"
@@ -821,14 +914,14 @@ def parse_page(url, source):
     found = parse_jsonld(
         soup,
         source,
-        url
+        final_url
     )
 
     seen = set()
 
     for link in soup.find_all("a", href=True):
         href = urljoin(
-            url,
+            final_url,
             link.get("href", "")
         )
 
@@ -841,11 +934,11 @@ def parse_page(url, source):
         ):
             continue
 
-        # Linkin yakınındaki sınırlı kapsayıcıyı kontrol et.
         block = link
         card_text = ""
 
-        for _ in range(4):
+        # Tarih içeren en yakın kartı bul.
+        for _ in range(5):
             card_text = clean(
                 block.get_text(" ", strip=True)
             )
@@ -866,13 +959,19 @@ def parse_page(url, source):
         if not in_date_range(date):
             continue
 
-        # Hizmet sayfaları, tarih içerse bile kabul edilmez.
         if is_excluded(card_text, href):
+            continue
+
+        # Sinema filtresi yalnızca ilgili kartta uygulanır.
+        if is_cinema_event(
+            link.get_text(" ", strip=True),
+            card_text
+        ):
             continue
 
         title = ""
 
-        # Önce kart içindeki başlık
+        # Önce kart içindeki başlık etiketlerini kontrol et.
         for tag in ["h1", "h2", "h3", "h4"]:
             heading = block.find(tag)
 
@@ -881,24 +980,28 @@ def parse_page(url, source):
                     heading.get_text(" ", strip=True)
                 )
 
-                if valid_event_title(candidate, href):
+                if (
+                    valid_event_title(candidate, href)
+                    and not is_cinema_event(candidate, card_text)
+                ):
                     title = candidate
                     break
 
-        # Sonra bağlantı metni
+        # Başlık etiketi yoksa bağlantı metnini dene.
         if not title:
             candidate = clean(
                 link.get_text(" ", strip=True)
             )
 
-            if valid_event_title(candidate, href):
+            if (
+                valid_event_title(candidate, href)
+                and not is_cinema_event(candidate, card_text)
+            ):
                 title = candidate
 
         if not title:
             continue
 
-        # Başlık ve tarih aynı kartta olmalı.
-        # İlçe için yalnızca mekân/adres bilgisi aranır.
         venue = find_venue(card_text)
 
         if not venue:
@@ -984,6 +1087,43 @@ def bing_search(query):
 # 15. ARAMA SONUCU DETAY SAYFASI
 # ==========================================================
 
+def find_event_content(soup):
+    """
+    Sayfanın tamamı yerine etkinliğin bulunduğu en küçük
+    anlamlı içerik alanını bulmaya çalışır.
+    """
+
+    candidates = []
+
+    root = soup.find("main") or soup.find("article") or soup.body or soup
+
+    for element in root.find_all(
+        ["article", "section", "div"]
+    ):
+        text = clean(
+            element.get_text(" ", strip=True)
+        )
+
+        if len(text) < 30 or len(text) > 5000:
+            continue
+
+        date = parse_date(text)
+        venue = find_venue(text)
+
+        if date and venue:
+            candidates.append((len(text), element, text))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0])
+        return candidates[0][1], candidates[0][2]
+
+    root_text = clean(
+        root.get_text(" ", strip=True)
+    )
+
+    return root, root_text
+
+
 def parse_detail_page(
     url,
     search_title,
@@ -998,85 +1138,109 @@ def parse_detail_page(
     if not response:
         return []
 
+    final_url = response.url
+
     soup = BeautifulSoup(
         response.text,
         "lxml"
     )
 
-    # Önce yapılandırılmış etkinlik verisi
+    # Önce yapılandırılmış etkinlik verisini kontrol et.
     json_events = parse_jsonld(
         soup,
         source,
-        url
+        final_url
     )
 
     if json_events:
         return json_events
 
-    # Sayfa metninden doğrulama
+    # Sayfanın gerçek etkinlik başlığını bul.
     page_title = ""
 
-    if soup.title:
+    h1 = soup.find("h1")
+
+    if h1:
+        page_title = clean(
+            h1.get_text(" ", strip=True)
+        )
+
+    if not page_title:
+        og_title = soup.find(
+            "meta",
+            property="og:title"
+        )
+
+        if og_title:
+            page_title = clean(
+                og_title.get("content", "")
+            )
+
+    if not page_title and soup.title:
         page_title = clean(
             soup.title.get_text(" ", strip=True)
         )
 
-    page_text = clean(
-        soup.get_text(" ", strip=True)
-    )
+    content_element, content_text = find_event_content(soup)
 
-    if is_excluded(
-        page_title + " " + page_text[:1500],
-        url
+    # Başlık olarak önce gerçek sayfa başlığını kullan.
+    title = ""
+
+    if (
+        valid_event_title(page_title, final_url)
+        and not is_cinema_event(page_title, content_text)
     ):
+        title = page_title
+
+    if not title:
+        candidate = re.sub(
+            r"\s*[-|]\s*.*$",
+            "",
+            clean(search_title)
+        ).strip()
+
+        if (
+            valid_event_title(candidate, final_url)
+            and not is_cinema_event(candidate, content_text)
+        ):
+            title = candidate
+
+    if not title:
         return []
 
-    combined = " ".join([
-        search_title,
-        search_description,
-        page_title,
-        page_text[:12000]
-    ])
+    # İçerik alanındaki sinema kayıtlarını ele.
+    if is_cinema_event(title, content_text):
+        return []
 
-    date = parse_date(combined)
+    date = parse_date(content_text)
+
+    if not in_date_range(date):
+        # Bazı sitelerde tarih içerik alanı dışında olabilir.
+        # Arama açıklaması yalnızca destekleyici olarak kullanılır.
+        date = parse_date(search_description)
 
     if not in_date_range(date):
         return []
 
-    # Sayfa gerçek bir etkinlik içeriği taşımalı.
-    if not has_event_word(combined):
-        return []
-
-    # İlçe yalnızca etkinliğin yer bilgisinden alınır.
-    venue = find_venue(combined)
+    venue = find_venue(content_text)
 
     if not venue:
         return []
 
-    title = clean(search_title)
+    # Gerçek etkinlik başlığı veya içeriği doğrulanmalı.
+    if not has_event_word(title + " " + content_text):
+        return []
 
-    # Arama motorunun eklediği site adını ayıkla.
-    title = re.sub(
-        r"\s*[-|]\s*.*$",
-        "",
-        title
-    ).strip()
-
-    if not valid_event_title(title, url):
-        # Arama başlığı uygun değilse sayfa başlığını dene.
-        title = re.sub(
-            r"\s*[-|]\s*.*$",
-            "",
-            page_title
-        ).strip()
+    if is_excluded(title + " " + content_text[:500], final_url):
+        return []
 
     event = create_event(
         title,
         date,
-        parse_time(combined),
+        parse_time(content_text),
         venue,
-        parse_price(combined),
-        url,
+        parse_price(content_text),
+        final_url,
         source,
         venue
     )
@@ -1155,6 +1319,13 @@ def discover_events():
             if is_excluded(
                 result["title"],
                 url
+            ):
+                continue
+
+            # Arama sonucu başlığı film olduğunu açıkça gösteriyorsa atla.
+            if is_cinema_event(
+                result["title"],
+                result["description"]
             ):
                 continue
 
@@ -1362,6 +1533,7 @@ def build_report(events):
         "Kapsam: AVM • konser • tiyatro • çocuk etkinliği",
         "sergi • atölye • söyleşi • festival • fuar",
         "bilim • spor • drag • drift • otomobil • motosiklet",
+        "🚫 Sinema ve film seansları liste dışıdır.",
     ]
 
     for district in [
@@ -1415,6 +1587,7 @@ def build_report(events):
         "",
         "ℹ️ Fiyatı bulunmayan etkinliklerde tahmin yapılmamıştır.",
         "ℹ️ İlçesi ve tarihi doğrulanamayan kayıtlar listeye alınmamıştır.",
+        "ℹ️ Sinema ve film seansları rapora dahil edilmez.",
         "ℹ️ Kaynaklarda yayınlanmayan etkinliklerin bulunması garanti edilemez.",
     ])
 
