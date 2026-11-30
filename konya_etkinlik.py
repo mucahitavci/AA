@@ -1,4 +1,3 @@
-
 import os
 import re
 import time
@@ -158,54 +157,107 @@ def get_price(text):
 
     return "Fiyat açıklanmamış"
 
-
 def get_title(text, date_match):
-    # Etkinlik türü ve gereksiz kelimeler.
-    ignored = [
-        "konser", "tiyatro", "çocuk tiyatrosu",
-        "konferans/söyleşi", "konferans", "söyleşi",
-        "gösteri", "festival", "etkinlik",
-        "detay", "bilet al", "ücretli", "ücretsiz",
-        "biletli"
-    ]
+    """
+    Etkinlik başlığını mümkün olduğunca temiz çıkarır.
+    Tarih, saat, mekân, fiyat ve gereksiz ayraçları başlıktan ayırır.
+    """
 
     before = text[:date_match.start()]
     after = text[date_match.end():]
 
-    # Tarihten önceki ve sonraki bölümlerden başlık ara.
-    candidates = [before, after]
+    # Tarihten önceki bölüm genellikle kart başlığıdır.
+    candidate = before if len(before.strip()) >= 3 else after
 
-    for candidate in candidates:
-        candidate = TIME_PATTERN.sub("", candidate)
-        candidate = DATE_PATTERN.sub("", candidate)
+    # Tarih ve saatleri temizle
+    candidate = DATE_PATTERN.sub(" ", candidate)
+    candidate = TIME_PATTERN.sub(" ", candidate)
 
-        for weekday in [
-            "Pazartesi", "Salı", "Çarşamba",
-            "Perşembe", "Cuma", "Cumartesi", "Pazar"
-        ]:
-            candidate = re.sub(
-                weekday, "", candidate, flags=re.IGNORECASE
-            )
+    # Fiyatları temizle
+    candidate = re.sub(
+        r"\d[\d.,]*\s*(?:TL|₺)(?:'den)?",
+        " ",
+        candidate,
+        flags=re.IGNORECASE
+    )
 
-        for word in ignored:
-            candidate = re.sub(
-                re.escape(word), "", candidate,
-                flags=re.IGNORECASE
-            )
+    # Gereksiz kelimeler
+    remove_words = [
+        "ücretsiz",
+        "ücretli",
+        "biletli",
+        "bilet al",
+        "detay",
+        "konser",
+        "tiyatro",
+        "etkinlik",
+        "gösteri",
+    ]
 
-        for venue in VENUES:
-            candidate = re.sub(
-                re.escape(venue), "", candidate,
-                flags=re.IGNORECASE
-            )
+    for word in remove_words:
+        candidate = re.sub(
+            rf"\b{re.escape(word)}\b",
+            " ",
+            candidate,
+            flags=re.IGNORECASE
+        )
 
-        candidate = re.sub(r"[|•🎭🎵🎟️📅📌💰]", " ", candidate)
-        candidate = normalize(candidate).strip(" -–:,.|")
+    # Mekân adlarını başlıktan çıkar
+    for venue in sorted(VENUES.keys(), key=len, reverse=True):
+        candidate = re.sub(
+            re.escape(venue),
+            " ",
+            candidate,
+            flags=re.IGNORECASE
+        )
 
-        if 3 <= len(candidate) <= 120:
-            return candidate
+    # Sık görülen ek ifadeler
+    extra_phrases = [
+        "güzel sanatlar lisesi",
+        "konya şehir",
+        "şehir tiyatrosu",
+        "konya",
+    ]
 
-    return "Etkinlik adı kontrol edilmeli"
+    for phrase in extra_phrases:
+        candidate = re.sub(
+            re.escape(phrase),
+            " ",
+            candidate,
+            flags=re.IGNORECASE
+        )
+
+    # HTML/ayraç kalıntılarını temizle
+    candidate = re.sub(r"[·•|🎭🎵🎟️📅📌💰]", " ", candidate)
+    candidate = re.sub(r"[-–—]+", " ", candidate)
+
+    candidate = normalize(candidate)
+
+    # Başta/sonda gereksiz noktalama
+    candidate = candidate.strip(" .,:;|–—-")
+
+    # Çok kısa veya anlamsızsa ikinci bölümü dene
+    if len(candidate) < 3:
+        candidate = after
+
+        candidate = DATE_PATTERN.sub(" ", candidate)
+        candidate = TIME_PATTERN.sub(" ", candidate)
+
+        candidate = re.sub(
+            r"\d[\d.,]*\s*(?:TL|₺)(?:'den)?",
+            " ",
+            candidate,
+            flags=re.IGNORECASE
+        )
+
+        candidate = normalize(candidate)
+        candidate = candidate.strip(" .,:;|–—-")
+
+    if not candidate:
+        return "Etkinlik adı kontrol edilmeli"
+
+    return candidate
+
 
 
 def extract_cards(soup, base_url):
