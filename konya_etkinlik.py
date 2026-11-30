@@ -4,9 +4,11 @@ import re
 import json
 import time
 import html
-import requests
 import hashlib
+import requests
+
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from urllib.parse import urljoin, quote
 from bs4 import BeautifulSoup
 from xml.etree import ElementTree as ET
@@ -28,22 +30,37 @@ HEADERS = {
 }
 
 TIMEOUT = 18
-TODAY = datetime.now().date()
+
+TODAY = datetime.now(ZoneInfo("Europe/Istanbul")).date()
 END_DATE = TODAY + timedelta(days=7)
+
+session = requests.Session()
+session.headers.update(HEADERS)
+
+
+# ==========================================================
+# 2. TARİH BİLGİLERİ
+# ==========================================================
 
 MONTHS = {
     "ocak": 1,
-    "şubat": 2, "subat": 2,
+    "subat": 2,
+    "şubat": 2,
     "mart": 3,
     "nisan": 4,
-    "mayıs": 5, "mayis": 5,
+    "mayis": 5,
+    "mayıs": 5,
     "haziran": 6,
     "temmuz": 7,
-    "ağustos": 8, "agustos": 8,
-    "eylül": 9, "eylul": 9,
+    "agustos": 8,
+    "ağustos": 8,
+    "eylul": 9,
+    "eylül": 9,
     "ekim": 10,
-    "kasım": 11, "kasim": 11,
-    "aralık": 12, "aralik": 12,
+    "kasim": 11,
+    "kasım": 11,
+    "aralik": 12,
+    "aralık": 12,
 }
 
 MONTH_NAMES = [
@@ -52,29 +69,18 @@ MONTH_NAMES = [
     "eylül", "ekim", "kasım", "aralık"
 ]
 
-session = requests.Session()
-session.headers.update(HEADERS)
-
 
 # ==========================================================
-# 2. MEKÂN VE İLÇE EŞLEŞTİRMELERİ
+# 3. İLÇE VE MEKÂN EŞLEŞTİRMELERİ
 # ==========================================================
 
-# Bu liste yalnızca bilinen mekânların ilçesini belirlemek içindir.
-# Bir mekânın ilçesi belli değilse tahmin yapılmaz.
+# Yalnızca etkinlik mekânı olarak kullanıldığında ilçe belirler.
+# Kaynak kurumun adı tek başına ilçe belirlemek için kullanılmaz.
 
 VENUES = {
     "Selçuklu": [
         "selçuklu kongre merkezi",
-        "selcuklu kongre merkezi",
-        "anadolu sahne",
-        "konya sahne",
-        "selçuklu sahne",
-        "selcuklu sahne",
-        "selçuklu kültür merkezi",
-        "selcuklu kultur merkezi",
-        "selçuklu belediyesi",
-        "selcuklu belediyesi",
+        "scc konya",
         "kulesite",
         "kule site",
         "m1 konya",
@@ -86,18 +92,12 @@ VENUES = {
         "enntepe",
         "konya bilim merkezi",
         "bilim merkezi",
-        "konya psm",
-        "pentagon psm",
-        "bergüzar",
-        "berguzar",
-        "yache coffee",
+        "konya fuar merkezi",
+        "selçuklu kültür merkezi",
+        "selcuklu kultur merkezi",
         "konya devlet tiyatrosu",
         "selçuk üniversitesi",
         "selcuk universitesi",
-        "necmettin erbakan üniversitesi",
-        "necmettin erbakan universitesi",
-        "kto karatay üniversitesi",
-        "kto karatay universitesi",
     ],
 
     "Karatay": [
@@ -107,9 +107,6 @@ VENUES = {
         "mevlana meydani",
         "karatay kültür merkezi",
         "karatay kultur merkezi",
-        "karatay belediyesi",
-        "karatay gençlik merkezi",
-        "karatay genclik merkezi",
         "taş bina",
         "tas bina",
         "ali gav medresesi",
@@ -118,7 +115,6 @@ VENUES = {
     "Meram": [
         "meram kültür merkezi",
         "meram kultur merkezi",
-        "meram belediyesi",
         "meram gençlik merkezi",
         "meram genclik merkezi",
         "meram bağları",
@@ -149,80 +145,74 @@ OUTSIDE_DISTRICTS = [
 
 
 # ==========================================================
-# 3. TARAMA KAYNAKLARI
+# 4. KAYNAKLAR
 # ==========================================================
 
+# Belediye ana sayfaları özellikle çıkarıldı.
+# Hizmet bağlantılarının etkinlik olarak algılanmasını önler.
+
 SOURCES = [
-    ("Konya'yı Keşfet",
-     "https://konyayikesfet.com/tr/etkinlikler"),
-
-    ("Konya Cebinde",
-     "https://konyacebinde.com/tr/events?when=week"),
-
-    ("WhatsMood",
-     "https://www.whatsmood.com/etkinlikler/konya/bu-hafta"),
-
-    ("Kültür Sanat Konya",
-     "https://www.kultursanatkonya.com/etkinlik-takvimi"),
-
-    ("Selçuklu Kongre Merkezi",
-     "https://scckonya.com/Etkinlik/Takvim"),
-
-    ("Selçuklu Kongre Merkezi Liste",
-     "https://scckonya.com/Etkinlik/EtkinlikListesi"),
-
-    ("Konya Büyükşehir Belediyesi",
-     "https://www.konya.bel.tr/"),
-
-    ("Selçuklu Belediyesi",
-     "https://www.selcuklu.bel.tr/"),
-
-    ("Karatay Belediyesi",
-     "https://www.karatay.bel.tr/"),
-
-    ("Meram Belediyesi",
-     "https://www.meram.bel.tr/"),
-
-    ("Konya Bilim Merkezi",
-     "https://www.konyabilimmerkezi.com/"),
+    (
+        "Konya'yı Keşfet",
+        "https://konyayikesfet.com/tr/etkinlikler"
+    ),
+    (
+        "Konya Cebinde",
+        "https://konyacebinde.com/tr/events?when=week"
+    ),
+    (
+        "WhatsMood",
+        "https://www.whatsmood.com/etkinlikler/konya/bu-hafta"
+    ),
+    (
+        "Kültür Sanat Konya",
+        "https://www.kultursanatkonya.com/etkinlik-takvimi"
+    ),
+    (
+        "Selçuklu Kongre Merkezi",
+        "https://scckonya.com/Etkinlik/Takvim"
+    ),
+    (
+        "Selçuklu Kongre Merkezi Liste",
+        "https://scckonya.com/Etkinlik/EtkinlikListesi"
+    ),
+    (
+        "Konya Bilim Merkezi",
+        "https://www.konyabilimmerkezi.com/"
+    ),
 ]
 
 
-# AVM'ler ve özel mekânlar tek tek aranır.
 VENUE_SEARCHES = [
-    "Enntepe Konya etkinlik",
-    "Novada Konya etkinlik",
-    "Novaland Konya etkinlik",
-    "Kent Plaza Konya etkinlik",
-    "KuleSite Konya etkinlik",
-    "M1 Konya AVM etkinlik",
-    "Konya Bilim Merkezi etkinlik",
-    "Konya Bilim Merkezi atölye",
-    "Konya Bilim Merkezi çocuk etkinliği",
+    "Enntepe Konya etkinlik programı",
+    "Novada Konya etkinlik programı",
+    "Novaland Konya etkinlik programı",
+    "Kent Plaza Konya etkinlik programı",
+    "KuleSite Konya etkinlik programı",
+    "M1 Konya AVM etkinlik programı",
+    "Konya Bilim Merkezi etkinlik atölye",
     "Konya Devlet Tiyatrosu program",
-    "Mevlana Kültür Merkezi Konya etkinlik",
-    "Taş Bina Konya etkinlik",
+    "Selçuklu Kongre Merkezi etkinlik",
+    "Mevlana Kültür Merkezi etkinlik",
+    "Meram kültür merkezi Konya etkinlik",
+    "Karatay kültür merkezi Konya etkinlik",
     "Konya PSM etkinlik",
     "Pentagon PSM Konya etkinlik",
-    "Bergüzar Konya etkinlik",
-    "Düşişleri Sahne Konya etkinlik",
+    "Konya fuar merkezi etkinlik",
 ]
 
 
 SPECIAL_SEARCHES = [
     "Konya drag yarışı",
-    "Konya drag yarışları",
     "Konya drift gösterisi",
-    "Konya otomobil gösterisi",
-    "Konya modifiye araç etkinliği",
     "Konya otomobil festivali",
+    "Konya modifiye araç etkinliği",
     "Konya motosiklet etkinliği",
-    "Konya motor sporları",
+    "Konya motor sporları yarış",
     "KOMOSK Konya yarış",
     "TOSFED Konya yarış",
     "Konya ralli",
     "Konya pist yarışı",
-    "Konya Fuar Merkezi fuar",
     "Konya fuar takvimi",
     "Konya sergi açılışı",
     "Konya festival programı",
@@ -232,17 +222,123 @@ SPECIAL_SEARCHES = [
 ]
 
 
+DOMAINS = [
+    "konyayikesfet.com",
+    "konyacebinde.com",
+    "whatsmood.com",
+    "kultursanatkonya.com",
+    "scckonya.com",
+    "konyabilimmerkezi.com",
+    "tosfed.org.tr",
+    "konya.bel.tr",
+    "selcuklu.bel.tr",
+    "karatay.bel.tr",
+    "meram.bel.tr",
+]
+
+
 # ==========================================================
-# 4. METİN VE HTTP YARDIMCILARI
+# 5. ETKİNLİK OLMAYAN SAYFALAR
+# ==========================================================
+
+EXCLUDED_TERMS = [
+    "e belediye",
+    "e-belediye",
+    "hizli odeme",
+    "hızlı ödeme",
+    "vergi borcu",
+    "vergi odeme",
+    "vergi ödeme",
+    "nikah islemleri",
+    "nikâh işlemleri",
+    "evlilik islemleri",
+    "evlilik işlemleri",
+    "gerekli belgeler",
+    "ihaleler",
+    "ihale sartnamesi",
+    "ihale şartnamesi",
+    "istek sikayet",
+    "istek şikayet",
+    "whatsapp ihbar",
+    "uyelik",
+    "üyelik",
+    "borclarim",
+    "borçlarım",
+    "hizmetler",
+    "hizmet başvurusu",
+    "hizmet basvurusu",
+    "online basvuru",
+    "online başvuru",
+    "iletisim",
+    "iletişim",
+    "kvkk",
+    "gizlilik",
+    "cerez politikasi",
+    "çerez politikası",
+    "dunden bugune meram",
+    "dünden bugüne meram",
+]
+
+EVENT_WORDS = [
+    "konser",
+    "tiyatro",
+    "gösteri",
+    "gosteri",
+    "stand up",
+    "stand-up",
+    "festival",
+    "fuar",
+    "sergi",
+    "atölye",
+    "atolye",
+    "söyleşi",
+    "soylesi",
+    "konferans",
+    "seminer",
+    "etkinlik",
+    "yarış",
+    "yaris",
+    "drag",
+    "drift",
+    "ralli",
+    "turnuva",
+    "şampiyona",
+    "sampiyona",
+    "müzikal",
+    "muzikal",
+    "çocuk",
+    "cocuk",
+    "dinleti",
+    "opera",
+    "bale",
+    "film gösterimi",
+    "film gosterimi",
+    "bilim şenliği",
+    "bilim senligi",
+    "workshop",
+    "açılış",
+    "acilis",
+]
+
+
+# ==========================================================
+# 6. YARDIMCI FONKSİYONLAR
 # ==========================================================
 
 def get(url):
     try:
-        r = session.get(url, timeout=TIMEOUT)
-        if r.status_code == 200:
-            return r
+        response = session.get(
+            url,
+            timeout=TIMEOUT,
+            allow_redirects=True
+        )
+
+        if response.status_code == 200:
+            return response
+
     except Exception as e:
-        print("Erişim hatası:", url, str(e)[:100])
+        print("Erişim hatası:", url, str(e)[:120])
+
     return None
 
 
@@ -261,31 +357,69 @@ def norm(text):
     text = clean(text).lower()
 
     replacements = {
-        "ç": "c", "ğ": "g", "ı": "i",
-        "ö": "o", "ş": "s", "ü": "u",
-        "â": "a", "î": "i", "û": "u",
+        "ç": "c",
+        "ğ": "g",
+        "ı": "i",
+        "ö": "o",
+        "ş": "s",
+        "ü": "u",
+        "â": "a",
+        "î": "i",
+        "û": "u",
     }
 
-    for a, b in replacements.items():
-        text = text.replace(a, b)
+    for old, new in replacements.items():
+        text = text.replace(old, new)
 
     text = re.sub(r"[^a-z0-9]+", " ", text)
 
     return re.sub(r"\s+", " ", text).strip()
 
 
-def make_hash(text):
-    return hashlib.md5(
-        text.encode("utf-8")
-    ).hexdigest()
+def contains_term(text, terms):
+    text = norm(text)
+
+    return any(
+        norm(term) in text
+        for term in terms
+    )
+
+
+def is_excluded(title, url=""):
+    combined = norm(title + " " + url)
+
+    return any(
+        norm(term) in combined
+        for term in EXCLUDED_TERMS
+    )
+
+
+def has_event_word(text):
+    return contains_term(text, EVENT_WORDS)
 
 
 # ==========================================================
-# 5. TARİH VE SAAT OKUMA
+# 7. TARİH VE SAAT OKUMA
 # ==========================================================
 
 def parse_date(text):
     text = clean(text)
+
+    # ISO tarih: 2026-11-30 veya 2026-11-30T19:00
+    m = re.search(
+        r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b",
+        text
+    )
+
+    if m:
+        try:
+            return datetime(
+                int(m.group(1)),
+                int(m.group(2)),
+                int(m.group(3))
+            ).date()
+        except ValueError:
+            pass
 
     # 30.11.2026 / 30-11-2026 / 30/11/2026
     m = re.search(
@@ -303,9 +437,11 @@ def parse_date(text):
         except ValueError:
             pass
 
-    # 30 Kasım 2026
-    month_pattern = "|".join(MONTHS.keys())
+    month_pattern = "|".join(
+        sorted(MONTHS.keys(), key=len, reverse=True)
+    )
 
+    # 30 Kasım 2026
     m = re.search(
         rf"\b(\d{{1,2}})\s+({month_pattern})\s+(20\d{{2}})\b",
         text,
@@ -374,25 +510,24 @@ def in_date_range(date):
 
 
 # ==========================================================
-# 6. FİYAT OKUMA
+# 8. FİYAT OKUMA
 # ==========================================================
 
 def parse_price(text):
-    t = clean(text).lower()
+    t = norm(text)
 
     if not t:
         return None
 
-    if re.search(
-        r"\b(ücretsiz|ucretsiz|bedava|free entry)\b",
-        t
+    if contains_term(
+        t,
+        ["ücretsiz", "ucretsiz", "bedava", "free entry"]
     ):
         return "Ücretsiz"
 
-    # 1.250 TL / 1250 TL / 1,250 TL / 1250₺
     matches = re.findall(
         r"(?<!\d)(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:tl|₺)",
-        t,
+        clean(text),
         re.I
     )
 
@@ -416,18 +551,18 @@ def parse_price(text):
 
 
 # ==========================================================
-# 7. İLÇE VE MEKÂN TESPİTİ
+# 9. İLÇE TESPİTİ
 # ==========================================================
 
 def find_district(text):
     t = norm(text)
 
-    # Önce açıkça yazılmış ilçe bilgisi
+    # Önce açık adres/ilçe bilgisi
     for district in ["Selçuklu", "Karatay", "Meram"]:
         if norm(district) in t:
             return district
 
-    # Sonra bilinen mekân eşleştirmesi
+    # Ardından bilinen etkinlik mekânı
     for district, venues in VENUES.items():
         for venue in venues:
             if norm(venue) in t:
@@ -448,14 +583,16 @@ def outside_district(text):
 def find_venue(text):
     t = norm(text)
 
-    # Uzun eşleşmeler önce kontrol edilir.
     all_venues = []
 
     for district, venues in VENUES.items():
         for venue in venues:
             all_venues.append(venue)
 
-    all_venues.sort(key=len, reverse=True)
+    all_venues.sort(
+        key=len,
+        reverse=True
+    )
 
     for venue in all_venues:
         if norm(venue) in t:
@@ -465,7 +602,47 @@ def find_venue(text):
 
 
 # ==========================================================
-# 8. ETKİNLİK NESNESİ
+# 10. BAŞLIK DOĞRULAMA
+# ==========================================================
+
+def valid_event_title(title, url=""):
+    title = clean(title)
+
+    if len(title) < 5 or len(title) > 180:
+        return False
+
+    if is_excluded(title, url):
+        return False
+
+    forbidden_titles = [
+        "etkinlikler",
+        "konya etkinlikleri",
+        "etkinlik takvimi",
+        "etkinlik",
+        "konya",
+        "ana sayfa",
+        "duyurular",
+        "haberler",
+        "hizmetler",
+        "iletişim",
+    ]
+
+    if norm(title) in [norm(x) for x in forbidden_titles]:
+        return False
+
+    if not has_event_word(title):
+        # Etkinlik başlığı bazen konser/tiyatro kelimesi içermez.
+        # Bu durumda başlıkta en az iki anlamlı kelime aranır.
+        words = norm(title).split()
+
+        if len(words) < 2:
+            return False
+
+    return True
+
+
+# ==========================================================
+# 11. ETKİNLİK OLUŞTURMA
 # ==========================================================
 
 def create_event(
@@ -476,39 +653,30 @@ def create_event(
     price,
     url,
     source,
-    raw=""
+    location_text=""
 ):
     title = clean(title)
+    venue = clean(venue)
 
-    if not title or len(title) < 3:
+    if not valid_event_title(title, url):
         return None
 
     if not in_date_range(date):
         return None
 
-    combined = " ".join([
-        title,
+    # İlçe tespiti yalnızca etkinlik mekânı/adresinden yapılır.
+    # Kaynak adı veya sayfanın tamamı kullanılmaz.
+    location_info = " ".join([
         venue or "",
-        raw or "",
+        location_text or ""
     ])
 
-    if outside_district(combined):
+    if outside_district(location_info):
         return None
 
-    district = find_district(combined)
+    district = find_district(location_info)
 
-    # İlçe doğrulanmadıysa yanlış ilçeye yazma.
     if not district:
-        return None
-
-    # Sayfa başlığı veya kategori gibi anlamsız kayıtları ele.
-    if norm(title) in [
-        "etkinlikler",
-        "konya etkinlikleri",
-        "etkinlik takvimi",
-        "etkinlik",
-        "konya",
-    ]:
         return None
 
     return {
@@ -524,7 +692,7 @@ def create_event(
 
 
 # ==========================================================
-# 9. JSON-LD ETKİNLİK OKUMA
+# 12. JSON-LD ETKİNLİK OKUMA
 # ==========================================================
 
 def parse_jsonld(soup, source, page_url):
@@ -567,43 +735,40 @@ def parse_jsonld(soup, source, page_url):
                 continue
 
             title = obj.get("name", "")
-
-            start = str(
-                obj.get("startDate", "")
-            )
+            start = str(obj.get("startDate", ""))
 
             date = parse_date(start)
             time_ = parse_time(start)
 
             location = obj.get("location", {})
             venue = ""
+            address_text = ""
 
             if isinstance(location, dict):
-                venue = location.get("name", "")
+                venue = str(location.get("name", ""))
 
                 address = location.get("address", "")
 
                 if isinstance(address, dict):
-                    venue += " " + str(
-                        address.get("streetAddress", "")
-                    )
-                    venue += " " + str(
-                        address.get("addressLocality", "")
-                    )
+                    address_text = " ".join([
+                        str(address.get("streetAddress", "")),
+                        str(address.get("addressLocality", "")),
+                        str(address.get("addressRegion", "")),
+                    ])
                 else:
-                    venue += " " + str(address)
+                    address_text = str(address)
 
             elif isinstance(location, str):
                 venue = location
 
-            price = None
             offers = obj.get("offers")
+            price = None
 
             if isinstance(offers, dict):
-                price = offers.get("price")
+                p = offers.get("price")
 
-                if price is not None:
-                    price = f"{price} TL"
+                if p is not None:
+                    price = f"{p} TL"
 
             elif isinstance(offers, list):
                 prices = []
@@ -629,7 +794,7 @@ def parse_jsonld(soup, source, page_url):
                 price,
                 page_url,
                 source,
-                soup.get_text(" ", strip=True)[:3000]
+                address_text
             )
 
             if event:
@@ -639,7 +804,7 @@ def parse_jsonld(soup, source, page_url):
 
 
 # ==========================================================
-# 10. SAYFA KARTLARINI OKUMA
+# 13. SAYFA KARTLARINI OKUMA
 # ==========================================================
 
 def parse_page(url, source):
@@ -661,9 +826,7 @@ def parse_page(url, source):
 
     seen = set()
 
-    # Her linkin yakınındaki kartı kontrol et.
     for link in soup.find_all("a", href=True):
-
         href = urljoin(
             url,
             link.get("href", "")
@@ -672,36 +835,81 @@ def parse_page(url, source):
         if not href.startswith("http"):
             continue
 
+        if is_excluded(
+            link.get_text(" ", strip=True),
+            href
+        ):
+            continue
+
+        # Linkin yakınındaki sınırlı kapsayıcıyı kontrol et.
         block = link
+        card_text = ""
 
-        # Tarih içeren en yakın kapsayıcıyı bul.
-        for _ in range(5):
-            if not block.parent:
-                break
-
-            text = clean(
+        for _ in range(4):
+            card_text = clean(
                 block.get_text(" ", strip=True)
             )
 
-            if parse_date(text):
+            if parse_date(card_text):
+                break
+
+            if not block.parent:
                 break
 
             block = block.parent
 
-        text = clean(
-            block.get_text(" ", strip=True)
-        )
-
-        if len(text) < 10 or len(text) > 2500:
+        if len(card_text) < 10 or len(card_text) > 1800:
             continue
 
-        date = parse_date(text)
+        date = parse_date(card_text)
 
         if not in_date_range(date):
             continue
 
+        # Hizmet sayfaları, tarih içerse bile kabul edilmez.
+        if is_excluded(card_text, href):
+            continue
+
+        title = ""
+
+        # Önce kart içindeki başlık
+        for tag in ["h1", "h2", "h3", "h4"]:
+            heading = block.find(tag)
+
+            if heading:
+                candidate = clean(
+                    heading.get_text(" ", strip=True)
+                )
+
+                if valid_event_title(candidate, href):
+                    title = candidate
+                    break
+
+        # Sonra bağlantı metni
+        if not title:
+            candidate = clean(
+                link.get_text(" ", strip=True)
+            )
+
+            if valid_event_title(candidate, href):
+                title = candidate
+
+        if not title:
+            continue
+
+        # Başlık ve tarih aynı kartta olmalı.
+        # İlçe için yalnızca mekân/adres bilgisi aranır.
+        venue = find_venue(card_text)
+
+        if not venue:
+            continue
+
         key = hashlib.md5(
-            (href + text[:300]).encode("utf-8")
+            (
+                href
+                + norm(title)
+                + str(date)
+            ).encode("utf-8")
         ).hexdigest()
 
         if key in seen:
@@ -709,48 +917,15 @@ def parse_page(url, source):
 
         seen.add(key)
 
-        title = clean(
-            link.get_text(" ", strip=True)
-        )
-
-        # Link metni çok kısa ise başlık etiketlerine bak.
-        if len(title) < 4:
-            for tag in ["h1", "h2", "h3", "h4"]:
-                heading = block.find(tag)
-
-                if heading:
-                    title = clean(
-                        heading.get_text(" ", strip=True)
-                    )
-                    break
-
-        # Başlık bulunamazsa karttaki ilk anlamlı satır.
-        if len(title) < 4:
-            for line in block.stripped_strings:
-                line = clean(line)
-
-                if (
-                    len(line) >= 5
-                    and len(line) <= 150
-                    and not parse_date(line)
-                    and not parse_time(line)
-                ):
-                    title = line
-                    break
-
-        time_ = parse_time(text)
-        price = parse_price(text)
-        venue = find_venue(text)
-
         event = create_event(
             title,
             date,
-            time_,
+            parse_time(card_text),
             venue,
-            price,
+            parse_price(card_text),
             href,
             source,
-            text
+            venue
         )
 
         if event:
@@ -760,7 +935,7 @@ def parse_page(url, source):
 
 
 # ==========================================================
-# 11. BING RSS ARAMASI
+# 14. BING RSS ARAMASI
 # ==========================================================
 
 def bing_search(query):
@@ -806,47 +981,61 @@ def bing_search(query):
 
 
 # ==========================================================
-# 12. ARAMA SONUCU DETAY SAYFASINI OKUMA
+# 15. ARAMA SONUCU DETAY SAYFASI
 # ==========================================================
 
-def parse_detail_page(url, search_title, search_description, source):
+def parse_detail_page(
+    url,
+    search_title,
+    search_description,
+    source
+):
+    if is_excluded(search_title, url):
+        return []
+
     response = get(url)
 
-    page_text = ""
+    if not response:
+        return []
+
+    soup = BeautifulSoup(
+        response.text,
+        "lxml"
+    )
+
+    # Önce yapılandırılmış etkinlik verisi
+    json_events = parse_jsonld(
+        soup,
+        source,
+        url
+    )
+
+    if json_events:
+        return json_events
+
+    # Sayfa metninden doğrulama
     page_title = ""
 
-    if response:
-        soup = BeautifulSoup(
-            response.text,
-            "lxml"
+    if soup.title:
+        page_title = clean(
+            soup.title.get_text(" ", strip=True)
         )
 
-        page_title = ""
+    page_text = clean(
+        soup.get_text(" ", strip=True)
+    )
 
-        if soup.title:
-            page_title = clean(
-                soup.title.get_text(" ", strip=True)
-            )
-
-        page_text = clean(
-            soup.get_text(" ", strip=True)
-        )
-
-        # Önce JSON-LD
-        json_events = parse_jsonld(
-            soup,
-            source,
-            url
-        )
-
-        if json_events:
-            return json_events
+    if is_excluded(
+        page_title + " " + page_text[:1500],
+        url
+    ):
+        return []
 
     combined = " ".join([
         search_title,
         search_description,
         page_title,
-        page_text[:10000],
+        page_text[:12000]
     ])
 
     date = parse_date(combined)
@@ -854,40 +1043,49 @@ def parse_detail_page(url, search_title, search_description, source):
     if not in_date_range(date):
         return []
 
-    time_ = parse_time(combined)
-    price = parse_price(combined)
+    # Sayfa gerçek bir etkinlik içeriği taşımalı.
+    if not has_event_word(combined):
+        return []
+
+    # İlçe yalnızca etkinliğin yer bilgisinden alınır.
     venue = find_venue(combined)
+
+    if not venue:
+        return []
 
     title = clean(search_title)
 
-    # Sayfa başlığı daha anlamlıysa onu kullan.
-    if page_title and len(page_title) > len(title):
-        title = page_title
-
-    # Arama sonucu başlığındaki site adını temizle.
+    # Arama motorunun eklediği site adını ayıkla.
     title = re.sub(
-        r"\s*[-|]\s*(Konya|Etkinlik|Etkinlikler).*$",
+        r"\s*[-|]\s*.*$",
         "",
-        title,
-        flags=re.I
-    )
+        title
+    ).strip()
+
+    if not valid_event_title(title, url):
+        # Arama başlığı uygun değilse sayfa başlığını dene.
+        title = re.sub(
+            r"\s*[-|]\s*.*$",
+            "",
+            page_title
+        ).strip()
 
     event = create_event(
         title,
         date,
-        time_,
+        parse_time(combined),
         venue,
-        price,
+        parse_price(combined),
         url,
         source,
-        combined
+        venue
     )
 
     return [event] if event else []
 
 
 # ==========================================================
-# 13. TARİH BAZLI ARAMA
+# 16. TARİH BAZLI ARAMALAR
 # ==========================================================
 
 def date_searches():
@@ -914,41 +1112,24 @@ def date_searches():
     return queries
 
 
+# ==========================================================
+# 17. ETKİNLİKLERİ KEŞFET
+# ==========================================================
+
 def discover_events():
     found = []
 
     queries = []
 
-    # Her AVM / mekân için ayrı arama.
     queries.extend(VENUE_SEARCHES)
-
-    # Motor sporları, fuar ve diğer özel etkinlikler.
     queries.extend(SPECIAL_SEARCHES)
-
-    # Gün bazlı genel aramalar.
     queries.extend(date_searches())
 
-    # Kaynak alan adlarına özel aramalar.
-    domains = [
-        "konyayikesfet.com",
-        "konyacebinde.com",
-        "whatsmood.com",
-        "kultursanatkonya.com",
-        "scckonya.com",
-        "konya.bel.tr",
-        "selcuklu.bel.tr",
-        "karatay.bel.tr",
-        "meram.bel.tr",
-        "konyabilimmerkezi.com",
-        "tosfed.org.tr",
-    ]
-
-    for domain in domains:
+    for domain in DOMAINS:
         queries.append(
             f"site:{domain} Konya etkinlik takvimi"
         )
 
-    # Aynı sorguyu iki kez çalıştırma.
     queries = list(dict.fromkeys(queries))
 
     print("Toplam arama sorgusu:", len(queries))
@@ -956,7 +1137,6 @@ def discover_events():
     visited_urls = set()
 
     for index, query in enumerate(queries, 1):
-
         print(
             f"Arama {index}/{len(queries)}:",
             query
@@ -965,7 +1145,6 @@ def discover_events():
         results = bing_search(query)
 
         for result in results:
-
             url = result["url"]
 
             if url in visited_urls:
@@ -973,8 +1152,12 @@ def discover_events():
 
             visited_urls.add(url)
 
-            # Arama sonucu metni tek başına yeterli olmayabilir.
-            # Detay sayfasını da aç.
+            if is_excluded(
+                result["title"],
+                url
+            ):
+                continue
+
             detail_events = parse_detail_page(
                 url,
                 result["title"],
@@ -984,14 +1167,13 @@ def discover_events():
 
             found.extend(detail_events)
 
-        # Arama motorunu gereksiz zorlamamak için kısa bekleme.
         time.sleep(0.25)
 
     return found
 
 
 # ==========================================================
-# 14. BENZER ETKİNLİKLERİ TEKİLLEŞTİR
+# 18. BENZER ETKİNLİKLERİ TEKİLLEŞTİR
 # ==========================================================
 
 def same_event(a, b):
@@ -1021,7 +1203,6 @@ def deduplicate(events):
     result = []
 
     for event in events:
-
         duplicate = None
 
         for old in result:
@@ -1033,7 +1214,6 @@ def deduplicate(events):
             result.append(event)
             continue
 
-        # Daha dolu kaydın bilgilerini koru.
         if (
             duplicate["price"] == "Fiyat açıklanmamış"
             and event["price"] != "Fiyat açıklanmamış"
@@ -1054,7 +1234,6 @@ def deduplicate(events):
 
         if (
             event["url"]
-            and duplicate["url"]
             and "konyayikesfet.com" in event["url"]
         ):
             duplicate["url"] = event["url"]
@@ -1063,7 +1242,7 @@ def deduplicate(events):
 
 
 # ==========================================================
-# 15. TÜM KAYNAKLARI TARA
+# 19. TÜM KAYNAKLARI TARA
 # ==========================================================
 
 def collect_events():
@@ -1072,7 +1251,6 @@ def collect_events():
     print("\n========== DOĞRUDAN KAYNAKLAR ==========\n")
 
     for name, url in SOURCES:
-
         print("Taranıyor:", name)
 
         result = parse_page(
@@ -1122,7 +1300,7 @@ def collect_events():
 
 
 # ==========================================================
-# 16. TELEGRAM MESAJI
+# 20. TELEGRAM GÖNDERİMİ
 # ==========================================================
 
 def telegram_send(message):
@@ -1142,7 +1320,10 @@ def telegram_send(message):
         )
 
         if response.status_code != 200:
-            print("Telegram gönderim hatası:", response.text)
+            print(
+                "Telegram gönderim hatası:",
+                response.text
+            )
 
     except Exception as e:
         print("Telegram bağlantı hatası:", e)
@@ -1167,11 +1348,10 @@ def split_message(text, limit=3800):
 
 
 # ==========================================================
-# 17. RAPOR OLUŞTUR
+# 21. RAPOR OLUŞTUR
 # ==========================================================
 
 def build_report(events):
-
     lines = [
         "📅 KONYA ETKİNLİK RAPORU",
         f"{TODAY.strftime('%d.%m.%Y')} – {END_DATE.strftime('%d.%m.%Y')}",
@@ -1189,7 +1369,6 @@ def build_report(events):
         "Karatay",
         "Meram"
     ]:
-
         district_events = [
             e for e in events
             if e["district"] == district
@@ -1203,13 +1382,14 @@ def build_report(events):
         ])
 
         if not district_events:
-            lines.append("Bu hafta doğrulanmış kayıt bulunamadı.")
+            lines.append(
+                "Bu hafta doğrulanmış kayıt bulunamadı."
+            )
             continue
 
         current_date = None
 
         for event in district_events:
-
             if event["date"] != current_date:
                 current_date = event["date"]
 
@@ -1227,12 +1407,14 @@ def build_report(events):
             ])
 
             if event["url"]:
-                lines.append(f"🔗 {event['url']}")
+                lines.append(
+                    f"🔗 {event['url']}"
+                )
 
     lines.extend([
         "",
         "ℹ️ Fiyatı bulunmayan etkinliklerde tahmin yapılmamıştır.",
-        "ℹ️ İlçesi doğrulanamayan kayıtlar listeye alınmamıştır.",
+        "ℹ️ İlçesi ve tarihi doğrulanamayan kayıtlar listeye alınmamıştır.",
         "ℹ️ Kaynaklarda yayınlanmayan etkinliklerin bulunması garanti edilemez.",
     ])
 
@@ -1240,11 +1422,10 @@ def build_report(events):
 
 
 # ==========================================================
-# 18. PROGRAMI ÇALIŞTIR
+# 22. PROGRAMI ÇALIŞTIR
 # ==========================================================
 
 def main():
-
     print("\nKONYA ETKİNLİK TARAMASI BAŞLADI")
     print("Tarih:", TODAY, "-", END_DATE)
 
