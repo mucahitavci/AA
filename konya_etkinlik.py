@@ -114,8 +114,18 @@ OFFICIAL_SITES = [
      "https://www.infernoclub.net/konya/anasayfa"),
 ]
 
+# Resmi sitesi olmayan mekânlar: bunlarda bilet sitesi linki kullanılır
+NO_SITE_VENUES = [
+    "bergüzar gösteri merkezi", "bergüzar",
+    "selçuklu sahne",
+    "konya psm", "psm konya",
+]
+
+# Kabul edilen bilet siteleri (adres içinde geçen kelime)
+TICKET_HOSTS = ["biletix", "biletimgo", "biletinial", "bubilet", "passo"]
+
 # ==========================================================
-# İLÇE VE MEKÂNLAR
+# İLÇE VE MEKÂNLAR (ilçe yalnızca filtre için kullanılır, mesajda yazmaz)
 # ==========================================================
 
 VENUES = {
@@ -147,8 +157,10 @@ BAD_TITLES = {
     "konserler", "spor", "whatsmood", "anasayfa", "duyurular", "haberler",
 }
 
+# Sinema / film seansı tespiti
 CINEMA = [
-    "sinema", "vizyon", "film seans", "film gösterim", "fragman",
+    "sinema", "cinema", "cinemaximum", "cinemarine", "cinetime",
+    "avşar", "vizyon", "film seans", "film gösterim", "fragman",
     "imdb", "altyazılı", "dublajlı",
 ]
 
@@ -169,7 +181,8 @@ MONTHS = {
 }
 MONTH_NAMES = list(MONTHS.keys())
 
-DAYS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
+DAYS_FULL = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma",
+             "Cumartesi", "Pazar"]
 
 SKIP_HOSTS = ["facebook.", "instagram.", "youtube.", "youtu.be", "twitter.",
               "x.com", "tiktok.", "pinterest.", "wikipedia."]
@@ -207,6 +220,13 @@ def has_phrase(text, terms):
 
 def is_motor(text):
     return has_phrase(text, MOTOR_WORDS)
+
+
+def is_cinema(text):
+    """Sinema / film seansı mı? ('Avşar +3 salon' gibi kayıtlar dahil)"""
+    if has_any(text, CINEMA):
+        return True
+    return bool(re.search(r"\+\s*\d+\s*salon", clean(text), re.I))
 
 
 def fix_venue_name(venue):
@@ -323,7 +343,7 @@ def price_from_offers(offers):
 
 
 # ==========================================================
-# RESMİ LİNK BULMA
+# LİNK BULMA (resmi site + bilet sitesi)
 # ==========================================================
 
 def pick_official_link(urls, loc_text, self_url, trusted_self):
@@ -352,6 +372,55 @@ def pick_official_link(urls, loc_text, self_url, trusted_self):
     for _key, terms, fallback in OFFICIAL_SITES:
         if fallback and has_phrase(loc_text, terms):
             return fallback
+    return ""
+
+
+def is_ticket_url(url):
+    """Bilet sitesine ait ve ana sayfa olmayan (etkinliğe özel) adres mi?"""
+    if not url or not url.startswith("http"):
+        return False
+    parts = urlparse(url)
+    host = parts.netloc.lower()
+    if not any(k in host for k in TICKET_HOSTS):
+        return False
+    return bool(parts.path.strip("/"))
+
+
+def resolve_redirect(url):
+    """Yönlendirmenin gittiği son adresi döndürür."""
+    try:
+        r = session.get(url, timeout=TIMEOUT, allow_redirects=True,
+                        stream=True)
+        final = r.url
+        r.close()
+        return urldefrag(final)[0]
+    except Exception:
+        return ""
+
+
+def find_ticket_link(obj, soup, base_url):
+    """
+    Resmi sitesi olmayan mekânlar için bilet sitesi linki arar:
+    1) Sayfadaki doğrudan bilet sitesi linkleri
+    2) 'Bilet al' gibi yönlendirme linklerinin gittiği son adres
+    """
+    for u in collect_url_candidates(obj, soup, base_url):
+        u = urldefrag(u)[0]
+        if is_ticket_url(u):
+            return u
+
+    tried = 0
+    for a in soup.find_all("a", href=True):
+        if tried >= 3:
+            break
+        href = urljoin(base_url, a["href"].strip())
+        label = norm(a.get_text(" ", strip=True))
+        if "/go/" in href and ("bilet" in label or "bilet" in href.lower()):
+            tried += 1
+            final = resolve_redirect(href)
+            time.sleep(0.2)
+            if is_ticket_url(final):
+                return final
     return ""
 
 
@@ -417,7 +486,7 @@ def build_event(title, date, time_, venue, address, price, desc,
         return None
     if not date or not (TODAY <= date <= END_DATE):
         return None
-    if has_any(f"{title} {venue} {desc[:400]}", CINEMA):
+    if is_cinema(f"{title} {venue} {address[:200]} {desc[:400]}"):
         return None
     loc = f"{venue} {address}"
     if has_phrase(loc, OUTSIDE):
@@ -428,7 +497,7 @@ def build_event(title, date, time_, venue, address, price, desc,
     return {
         "title": title,
         "date": date,
-        "time": time_ or "Saat belirtilmemiş",
+        "time": time_ or "",
         "venue": fix_venue_name(
             clean(venue) or find_venue(loc) or "Mekân belirtilmemiş"
         ),
@@ -478,11 +547,13 @@ def parse_detail(url, source, trusted, default_venue="",
             venue = venue or default_venue
             address = f"{address} {default_venue}"
 
+        loc_text = f"{venue} {address} {title}"
         link = pick_official_link(
             collect_url_candidates(obj, soup, final_url),
-            f"{venue} {address} {title}",
-            final_url, trusted,
+            loc_text, final_url, trusted,
         )
+        if not link and has_phrase(loc_text, NO_SITE_VENUES):
+            link = find_ticket_link(obj, soup, final_url)
 
         ev = build_event(
             title, date, time_, venue, address,
@@ -516,10 +587,14 @@ def parse_detail(url, source, trusted, default_venue="",
 
     venue = find_venue(text) or default_venue or ""
     address = text[:600] if only_motor else default_venue
+    loc_text = f"{venue} {title}"
     link = pick_official_link(
         collect_url_candidates(None, soup, final_url),
-        f"{venue} {title}", final_url, trusted,
+        loc_text, final_url, trusted,
     )
+    if not link and has_phrase(f"{loc_text} {text[:300]}", NO_SITE_VENUES):
+        link = find_ticket_link(None, soup, final_url)
+
     ev = build_event(
         title, parse_text_date(text), parse_text_time(text),
         venue, address, None, text, link, source, searched,
@@ -664,7 +739,7 @@ def collect_events():
     events = dedupe(events)
     events.sort(key=lambda e: (
         e["date"],
-        e["time"] if e["time"] != "Saat belirtilmemiş" else "99:99",
+        e["time"] or "99:99",
         e["title"],
     ))
     with_link = sum(1 for e in events if e["url"])
@@ -711,29 +786,21 @@ def build_report(events):
         f"🗓️ {TODAY:%d.%m.%Y} – {END_DATE:%d.%m.%Y}",
         f"🎯 Toplam: {len(events)} etkinlik",
     ]
-    for district in ["Selçuklu", "Karatay", "Meram"]:
-        items = [e for e in events if e["district"] == district]
-        lines += ["", "━━━━━━━━━━━━━━", f"📍 {district.upper()} ({len(items)})",
-                  "━━━━━━━━━━━━━━"]
-        if not items:
-            lines.append("Kayıt bulunamadı.")
-            continue
-        current = None
-        for e in items:
-            if e["date"] != current:
-                current = e["date"]
-                lines += ["", f"📆 {current:%d.%m.%Y} {DAYS[current.weekday()]}"]
-            lines.append("")
-            lines.append(f"{'🏁' if e['motor'] else '🎟️'} {e['title']}")
-            lines.append(f"🕒 {e['time']}")
-            lines.append(f"📌 {e['venue']}")
-            lines.append(f"💰 {e['price']}")
-            if e["searched"]:
-                lines.append("🔎 Web taramasından bulundu, teyit edin")
-            if e["url"]:
-                lines.append(f"🔗 {e['url']}")
+    for e in events:
+        day_name = DAYS_FULL[e["date"].weekday()]
+        time_text = e["time"] or "saat belirtilmemiş"
+        lines.append("")
+        lines.append(f"{'🏁' if e['motor'] else '🎟️'} {e['title']}")
+        lines.append(f"🕒 {e['date']:%d.%m.%Y} {day_name}, {time_text}")
+        lines.append(f"📌 {e['venue']}")
+        lines.append(f"💰 {e['price']}")
+        if e["searched"]:
+            lines.append("🔎 Web taramasından bulundu, teyit edin")
+        if e["url"]:
+            lines.append(f"🔗 {e['url']}")
     lines += ["", "ℹ️ Sinema hariç. Fiyatı yazmayan etkinliklerde tahmin yapılmaz.",
-              "ℹ️ Link yalnızca etkinliğin resmi sitesi bulunduysa yazılır."]
+              "ℹ️ Link mekânın resmi sitesindendir; resmi sitesi olmayan "
+              "mekânlarda bilet sitesi linki verilir."]
     return "\n".join(lines)
 
 
