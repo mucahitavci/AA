@@ -57,7 +57,7 @@ SOURCES = [
      r"/(etkinlik|etkinlikler|duyuru|haber)[^?#]*/[^/?#]+", True,
      "Konya Bilim Merkezi"),
     ("M1 Konya AVM", "https://www.m1konya.com.tr/tr/ana/etkinlikler",
-     r"/tr/ana/(etkinlik|duyuru|kampanya)[^/?#]*/[^/?#]+", True, "M1 Konya AVM"),
+     r"/tr/ana/(etkinlik|duyuru|kampanya)[^?#]*/[^/?#]+", True, "M1 Konya AVM"),
     ("KuleSite AVM", "https://www.kulesite.com/Events",
      r"/(Events?|News|Haber|Duyuru)[^?#]*/[^/?#]+", True, "KuleSite AVM"),
     ("Kent Plaza AVM", "https://www.konyakentplaza.com.tr/",
@@ -109,7 +109,7 @@ OFFICIAL_SITES = [
      "https://www.konyakentplaza.com.tr/"),
     ("novaland", ["novaland", "novada"],
      "https://novaland.com.tr/tr/etkinlik"),
-    ("infernoclub", ["inferno club", "inferno"],
+    ("infernoclub", ["inferno club", "club inferno", "inferno"],
      "https://www.infernoclub.net/konya/anasayfa"),
     ("konyafuar", ["konya fuar", "tüyap konya", "fuar merkezi"],
      "https://www.konyafuar.com/fuar-takvimi"),
@@ -134,8 +134,8 @@ VENUES = {
         "novaland", "enntepe", "enn tepe", "konya bilim merkezi",
         "bilim merkezi", "konya fuar merkezi", "tüyap konya",
         "selçuklu kültür merkezi", "konya devlet tiyatrosu",
-        "selçuk üniversitesi", "inferno club", "tropikal kelebek bahçesi",
-        "sille", "japon parkı",
+        "selçuk üniversitesi", "inferno club", "club inferno",
+        "tropikal kelebek bahçesi", "sille", "japon parkı",
     ],
     "Karatay": [
         "mevlana kültür merkezi", "mevlana meydanı",
@@ -202,11 +202,44 @@ SKIP_HOSTS = ["facebook.", "instagram.", "youtube.", "youtu.be", "twitter.",
 
 TR_MAP = str.maketrans("çğıöşüâîû", "cgiosuaiu")
 
+MOJIBAKE_FIXES = {
+    "Ä°": "İ",
+    "Ä±": "ı",
+    "Å\x9e": "Ş",
+    "Å\x9f": "ş",
+    "Ä\x9e": "Ğ",
+    "Ä\x9f": "ğ",
+    "Ã\x9c": "Ü",
+    "Ã¼": "ü",
+    "Ã\x96": "Ö",
+    "Ã¶": "ö",
+    "Ã\x87": "Ç",
+    "Ã§": "ç",
+}
+
+
+def fix_mojibake(text):
+    s = str(text or "")
+    if any(k in s for k in MOJIBAKE_FIXES):
+        try:
+            s = s.encode("latin-1").decode("utf-8")
+        except Exception:
+            for bad, good in MOJIBAKE_FIXES.items():
+                s = s.replace(bad, good)
+    return s
+
 
 def clean(text):
-    text = html.unescape(str(text or ""))
+    text = fix_mojibake(html.unescape(str(text or "")))
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def upper_tr(text):
+    """Türkçe kurallarına uygun BÜYÜK HARF (i -> İ, ı -> I)."""
+    s = clean(text)
+    s = s.replace("i", "İ").replace("ı", "I")
+    return s.upper()
 
 
 def norm(text):
@@ -241,9 +274,21 @@ def is_cinema(text):
 
 
 def fix_venue_name(venue):
-    venue = re.sub(r"\bnovada\b", "Novaland", venue, flags=re.I)
-    venue = re.sub(r"\benn\s*tepe\b", "Enntepe", venue, flags=re.I)
-    return venue
+    v = clean(venue)
+    v = re.sub(r"\bnovada\b", "Novaland", v, flags=re.I)
+    v = re.sub(r"\benn\s*tepe\b", "Enntepe", v, flags=re.I)
+    if norm(v) in {"inferno club", "club inferno", "club inferno konya", "inferno"}:
+        return "Inferno Club"
+    return v
+
+
+def decode_response_text(r):
+    if not r.encoding or r.encoding.lower() in ("iso-8859-1", "latin-1"):
+        if r.apparent_encoding and r.apparent_encoding.lower() != "ascii":
+            r.encoding = r.apparent_encoding
+        else:
+            r.encoding = "utf-8"
+    return fix_mojibake(r.text)
 
 
 def get(url):
@@ -258,15 +303,10 @@ def get(url):
 
 
 def parse_text_date_range(text):
-    """
-    Tekil tarihi veya tarih aralığını (start_date, end_date) döndürür.
-    Örn: '09 - 13 Aralık 2026' -> (2026-12-09, 2026-12-13)
-    """
     text = clean(text)
     low = text.replace("İ", "i").lower()
     pattern = "|".join(MONTHS)
 
-    # 1) "9 - 13 Aralık 2026" veya "9-13 Aralık"
     m = re.search(
         rf"\b(\d{{1,2}})\s*[-–/]\s*(\d{{1,2}})\s+({pattern})(?:\s+(20\d{{2}}))?",
         low,
@@ -284,7 +324,6 @@ def parse_text_date_range(text):
         except ValueError:
             pass
 
-    # 2) GG.AA.YYYY
     m = re.search(r"\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b", text)
     if m:
         try:
@@ -293,7 +332,6 @@ def parse_text_date_range(text):
         except ValueError:
             pass
 
-    # 3) YYYY-AA-GG
     m = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", text)
     if m:
         try:
@@ -302,7 +340,6 @@ def parse_text_date_range(text):
         except ValueError:
             pass
 
-    # 4) "10 Aralık 2026"
     m = re.search(rf"\b(\d{{1,2}})\s+({pattern})(?:\s+(20\d{{2}}))?", low)
     if m:
         year = int(m[3]) if m[3] else TODAY.year
@@ -356,7 +393,7 @@ def find_venue(text):
     allv = [v for vs in VENUES.values() for v in vs]
     for v in sorted(allv, key=len, reverse=True):
         if norm(v) in t:
-            return v.title()
+            return fix_venue_name(v.title())
     return None
 
 
@@ -489,7 +526,7 @@ def jsonld_events(soup):
     out = []
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.string or script.get_text())
+            data = json.loads(fix_mojibake(script.string or script.get_text()))
         except Exception:
             continue
         items = data if isinstance(data, list) else [data]
@@ -512,14 +549,13 @@ def jsonld_events(soup):
 def build_event(title, start_date, end_date, time_, venue, address,
                 price, desc, link, source, searched=False):
     title = clean(title)
-    if len(title) < 4 or len(title) > 160:
+    if len(title) < 2 or len(title) > 160:
         return None
     if norm(title) in {norm(x) for x in BAD_TITLES}:
         return None
     if not start_date:
         return None
     end_date = end_date or start_date
-    # Etkinlik aralığı önümüzdeki 7 günle (TODAY..END_DATE) kesişiyor mu?
     if end_date < TODAY or start_date > END_DATE:
         return None
     effective_date = max(start_date, TODAY)
@@ -549,7 +585,6 @@ def build_event(title, start_date, end_date, time_, venue, address,
 
 
 def extract_meta_and_alts(soup):
-    """AVM sayfalarındaki og:title, og:description ve görsel alt metinlerini toplar."""
     parts = []
     for attr in ({"property": "og:title"}, {"property": "og:description"},
                  {"name": "description"}):
@@ -569,7 +604,7 @@ def parse_detail(url, source, trusted, default_venue="",
     if not r:
         return []
     final_url = urldefrag(r.url)[0]
-    soup = BeautifulSoup(r.text, "lxml")
+    soup = BeautifulSoup(decode_response_text(r), "lxml")
     events = []
 
     for obj in jsonld_events(soup):
@@ -620,7 +655,6 @@ def parse_detail(url, source, trusted, default_venue="",
     if events:
         return events
 
-    # JSON-LD yoksa: başlık (h1 / h2 / og:title) ve metin + afiş alt etiketlerini oku
     meta_text = extract_meta_and_alts(soup)
     h_tag = soup.find("h1") or soup.find("h2")
     title = clean(h_tag.get_text(" ", strip=True)) if h_tag else ""
@@ -673,7 +707,7 @@ def collect_links(name, list_url, pattern):
     r = get(list_url)
     if not r:
         return []
-    soup = BeautifulSoup(r.text, "lxml")
+    soup = BeautifulSoup(decode_response_text(r), "lxml")
     rx = re.compile(pattern, re.I)
     base = urldefrag(list_url)[0].rstrip("/")
     links = []
@@ -705,7 +739,7 @@ def google_news_search(query):
         return []
     results = []
     try:
-        root = ET.fromstring(r.content)
+        root = ET.fromstring(fix_mojibake(r.content.decode("utf-8", errors="ignore")).encode("utf-8"))
         for item in root.findall(".//item"):
             link = clean(item.findtext("link", ""))
             if link:
@@ -761,26 +795,53 @@ def discover_web_events():
 
 
 # ==========================================================
-# TOPLAMA
+# TOPLAMA VE TEKRAR BİRLEŞTİRME
 # ==========================================================
 
+def _is_better_url(new_url, old_url):
+    if not new_url:
+        return False
+    if not old_url:
+        return True
+    p_new = urlparse(new_url).path.strip("/")
+    p_old = urlparse(old_url).path.strip("/")
+    return len(p_new) > len(p_old)
+
+
+def _merge_event(old, e):
+    if old["price"] == "Fiyat açıklanmamış" and e["price"] != "Fiyat açıklanmamış":
+        old["price"] = e["price"]
+    if _is_better_url(e["url"], old["url"]):
+        old["url"] = e["url"]
+    if old["venue"] == "Mekân belirtilmemiş" and e["venue"] != "Mekân belirtilmemiş":
+        old["venue"] = e["venue"]
+    if not old["time"] and e["time"]:
+        old["time"] = e["time"]
+    if len(e["title"]) > len(old["title"]):
+        old["title"] = e["title"]
+    old["motor"] = old["motor"] or e["motor"]
+    old["searched"] = old["searched"] and e["searched"]
+
+
 def dedupe(events):
-    result = {}
+    by_exact = {}
     for e in events:
         key = (norm(e["title"]), e["date"], e["time"])
-        old = result.get(key)
-        if not old:
-            result[key] = e
-            continue
-        if old["price"] == "Fiyat açıklanmamış" and e["price"] != "Fiyat açıklanmamış":
-            old["price"] = e["price"]
-        if not old["url"] and e["url"]:
-            old["url"] = e["url"]
-        if old["venue"] == "Mekân belirtilmemiş" and e["venue"] != "Mekân belirtilmemiş":
-            old["venue"] = e["venue"]
-        old["motor"] = old["motor"] or e["motor"]
-        old["searched"] = old["searched"] and e["searched"]
-    return list(result.values())
+        if key not in by_exact:
+            by_exact[key] = dict(e)
+        else:
+            _merge_event(by_exact[key], e)
+
+    # İkinci geçiş: aynı gün + aynı mekân + aynı başlık (farklı saat formatı vb.)
+    by_day_venue = {}
+    for e in by_exact.values():
+        key2 = (e["date"], norm(e["venue"]), norm(e["title"]))
+        if key2 not in by_day_venue:
+            by_day_venue[key2] = dict(e)
+        else:
+            _merge_event(by_day_venue[key2], e)
+
+    return list(by_day_venue.values())
 
 
 def collect_events():
@@ -824,8 +885,12 @@ def telegram_send(message):
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-            json={"chat_id": CHAT_ID, "text": message,
-                  "disable_web_page_preview": True},
+            json={
+                "chat_id": CHAT_ID,
+                "text": message,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
             timeout=20,
         )
         if r.status_code != 200:
@@ -851,25 +916,33 @@ def split_message(text, limit=3800):
 
 def build_report(events):
     lines = [
-        "📅 KONYA ETKİNLİKLERİ",
+        "📅 <b>KONYA ETKİNLİKLERİ</b>",
         f"🗓️ {TODAY:%d.%m.%Y} – {END_DATE:%d.%m.%Y}",
         f"🎯 Toplam: {len(events)} etkinlik",
     ]
     for e in events:
         day_name = DAYS_FULL[e["date"].weekday()]
         time_text = e["time"] or "saat belirtilmemiş"
+        title_upper_bold = f"<b>{html.escape(upper_tr(e['title']))}</b>"
+        venue_safe = html.escape(e["venue"])
+        price_safe = html.escape(e["price"])
+        url_safe = html.escape(e["url"])
+
         lines.append("")
-        lines.append(f"{'🏁' if e['motor'] else '🎟️'} {e['title']}")
+        lines.append(f"{'🏁' if e['motor'] else '🎟️'} {title_upper_bold}")
         lines.append(f"🕒 {e['date']:%d.%m.%Y} {day_name}, {time_text}")
-        lines.append(f"📌 {e['venue']}")
-        lines.append(f"💰 {e['price']}")
+        lines.append(f"📌 {venue_safe}")
+        lines.append(f"💰 {price_safe}")
         if e["searched"]:
             lines.append("🔎 Web taramasından bulundu, teyit edin")
         if e["url"]:
-            lines.append(f"🔗 {e['url']}")
-    lines += ["", "ℹ️ Sinema hariç. Fiyatı yazmayan etkinliklerde tahmin yapılmaz.",
-              "ℹ️ Link mekânın resmi sitesindendir; resmi sitesi olmayan "
-              "mekânlarda bilet sitesi linki verilir."]
+            lines.append(f"🔗 {url_safe}")
+    lines += [
+        "",
+        "ℹ️ Sinema hariç. Fiyatı yazmayan etkinliklerde tahmin yapılmaz.",
+        "ℹ️ Link mekânın resmi sitesindendir; resmi sitesi olmayan "
+        "mekânlarda bilet sitesi linki verilir.",
+    ]
     return "\n".join(lines)
 
 
@@ -880,7 +953,7 @@ def main():
 
     if not events:
         telegram_send(
-            f"📅 Konya etkinlikleri ({TODAY:%d.%m} – {END_DATE:%d.%m})\n"
+            f"📅 <b>Konya etkinlikleri ({TODAY:%d.%m} – {END_DATE:%d.%m})</b>\n"
             "Bu hafta için doğrulanmış etkinlik bulunamadı."
         )
         return
